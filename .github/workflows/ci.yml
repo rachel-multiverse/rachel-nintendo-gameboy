@@ -11,13 +11,13 @@ jobs:
   build-and-test:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Install build dependencies
         run: sudo apt-get update && sudo apt-get install -y build-essential bison flex pkg-config libpng-dev
 
       - name: Cache tool builds
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             ~/.cache/rachel-tools
@@ -48,7 +48,7 @@ jobs:
         run: make check ASM198X="$HOME/.cache/rachel-tools/asm198x"
 
       - name: Upload ROM
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: rachel-game-boy-rom
           path: build/rachel.gb
