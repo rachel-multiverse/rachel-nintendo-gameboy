@@ -8,42 +8,7 @@ SECTION "Game", ROM0
 ; Process game state from network
 ; =============================================================================
 ProcessGameState:
-    ld hl, wNetBufferRx + PAYLOAD_START
-    ld a, [hl+]
-    ld [wCurrentTurn], a
-    ld a, [hl+]
-    ld [wMyIndex], a
-    ld a, [hl+]
-    ld [wDiscardTop], a
-    ld a, [hl+]
-    ld [wCurrentSuit], a
-    ld a, [hl+]
-    ld [wDrawCount], a
-    ld a, [hl+]
-    ld [wHandCount], a
-
-    ; Copy hand cards
-    ld de, wHandCards
-    ld b, 20
-.copyHand:
-    ld a, [hl+]
-    ld [de], a
-    inc de
-    dec b
-    jr nz, .copyHand
-
-    ; Clear selection
-    ld hl, wHandSelected
-    ld b, 20
-    xor a
-.clearSel:
-    ld [hl+], a
-    dec b
-    jr nz, .clearSel
-
-    xor a
-    ld [wHandCursor], a
-    ret
+    jp ParseGameState
 
 ; =============================================================================
 ; Render game
@@ -82,6 +47,15 @@ RenderGame:
     call PrintDecimal
 
 .noDrawCount:
+    ; Suit to nominate when a selected play contains an ace.
+    ld b, 1
+    ld c, 7
+    call SetCursor
+    ld hl, LblNominate
+    call PrintString
+    ld a, [wNominatedSuit]
+    call PrintSuit
+
     ; Render hand
     call RenderHand
 
@@ -114,11 +88,39 @@ RenderHand:
     or a
     ret z
 
-    ld b, a
-    ld de, wHandCards
+    ; The display fits five four-character card cells. Page around the cursor
+    ; so all 32 protocol cards remain reachable without writing past the row.
+    ld a, [wHandCursor]
+.pageStart:
+    cp 5
+    jr c, .pageReady
+    sub 5
+    jr .pageStart
+.pageReady:
+    ld b, a                 ; cursor modulo five
+    ld a, [wHandCursor]
+    sub b                   ; first global index on this page
+    ld c, a
+    ld e, a
+    ld d, 0
+    ld hl, wHandCards
+    add hl, de
+    ld d, h
+    ld e, l
     ld hl, wHandSelected
-    xor a
-    ld c, a                 ; Index
+    ld a, c
+    add l
+    ld l, a
+    jr nc, .selectionReady
+    inc h
+.selectionReady:
+    ld a, [wHandCount]
+    sub c
+    cp 5
+    jr c, .countReady
+    ld a, 5
+.countReady:
+    ld b, a
 
 .renderLoop:
     push bc
@@ -129,11 +131,11 @@ RenderHand:
     ld a, [wHandCursor]
     cp c
     jr nz, .noCursor
-    ld a, "["
+    ld a, $5B
     call PrintChar
     jr .showCard
 .noCursor:
-    ld a, " "
+    ld a, $20
     call PrintChar
 
 .showCard:
@@ -150,11 +152,11 @@ RenderHand:
     ld a, [hl]
     or a
     jr z, .notSel
-    ld a, "*"
+    ld a, $2A
     call PrintChar
     jr .nextCard
 .notSel:
-    ld a, " "
+    ld a, $20
     call PrintChar
 
 .nextCard:
@@ -173,14 +175,22 @@ RenderHand:
 ; =============================================================================
 PrintCard:
     push af
-    srl a
-    srl a                   ; Divide by 4 for rank
+    and $3F                 ; canonical rank occupies bits 5-0
     ld hl, Ranks
     add l
     ld l, a
+    jr nc, .rankReady
+    inc h
+.rankReady:
     ld a, [hl]
     call PrintChar
     pop af
+    rrca
+    rrca
+    rrca
+    rrca
+    rrca
+    rrca
     and $03
     call PrintSuit
     ret
@@ -192,6 +202,9 @@ PrintSuit:
     ld hl, Suits
     add l
     ld l, a
+    jr nc, .suitReady
+    inc h
+.suitReady:
     ld a, [hl]
     call PrintChar
     ret
@@ -212,11 +225,11 @@ PrintDecimal:
     ld a, b
     or a
     jr z, .skipTens
-    add "0"
+    add $30
     call PrintChar
 .skipTens:
     pop af
-    add "0"
+    add $30
     call PrintChar
     ret
 
@@ -224,6 +237,30 @@ PrintDecimal:
 ; Handle game input
 ; =============================================================================
 HandleGameInput:
+    ld a, [wCurrentTurn]
+    ld b, a
+    ld a, [wMyIndex]
+    cp b
+    ret nz
+    ; Up/down choose the suit used when playing an ace.
+    ld a, [wJoypadNew]
+    and PAD_UP
+    jr z, .notUp
+    ld a, [wNominatedSuit]
+    inc a
+    and $03
+    ld [wNominatedSuit], a
+    call RenderGame
+.notUp:
+    ld a, [wJoypadNew]
+    and PAD_DOWN
+    jr z, .notDown
+    ld a, [wNominatedSuit]
+    dec a
+    and $03
+    ld [wNominatedSuit], a
+    call RenderGame
+.notDown:
     ; Left
     ld a, [wJoypadNew]
     and PAD_LEFT
@@ -261,6 +298,9 @@ HandleGameInput:
     ld hl, wHandSelected
     add l
     ld l, a
+    jr nc, .selectionAddressReady
+    inc h
+.selectionAddressReady:
     ld a, [hl]
     xor $FF
     ld [hl], a
@@ -301,7 +341,29 @@ PlaySelectedCards:
     jr nz, .findSel
     ret
 .foundSel:
+    ; A nomination is mandatory when any selected card is an ace. Ordinary
+    ; plays retain the protocol's $FF "none" value.
+    ld hl, wHandSelected
+    ld de, wHandCards
+    ld a, [wHandCount]
+    ld b, a
+.findAce:
+    ld a, [hl+]
+    or a
+    jr z, .nextAce
     ld a, [de]
+    and $3F
+    cp 14
+    jr z, .useNomination
+.nextAce:
+    inc de
+    dec b
+    jr nz, .findAce
+    ld a, $FF
+    jr .send
+.useNomination:
+    ld a, [wNominatedSuit]
+.send:
     call SendPlayCard
     ret
 
@@ -309,7 +371,7 @@ PlaySelectedCards:
 ; Data
 ; =============================================================================
 Ranks:
-    DB "A23456789TJQK"
+    DB "??23456789TJQKA"
 Suits:
     DB "HDCS"
 
@@ -319,7 +381,9 @@ LblSuit:
     DB "SUIT:", 0
 LblDraw:
     DB "DRAW:", 0
+LblNominate:
+    DB "ACE SUIT:", 0
 LblYourTurn:
-    DB "YOUR TURN A/B/SEL", 0
+    DB "A:MARK B:PLAY", 0
 LblWaiting:
     DB "WAITING...", 0

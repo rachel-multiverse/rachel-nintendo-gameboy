@@ -219,6 +219,9 @@ PrintString:
     ld a, [hl+]
     or a
     ret z
+    ; FontData starts with ASCII space in signed tile $80, so printable
+    ; ASCII maps to its character value plus $60.
+    add $60
     ld [de], a
     inc de
     jr .printLoop
@@ -244,6 +247,7 @@ PrintChar:
     ld bc, VRAM_MAP_0
     add hl, bc
     pop af
+    add $60
     ld [hl], a
     ; Advance cursor
     ld a, [wCursorX]
@@ -304,6 +308,46 @@ DoConnect:
     jr nz, .fail
 
     call SendHello
+
+.waitWelcome:
+    call NetRecv
+    or a
+    jr nz, .waitWelcome
+    call RubpValidate
+    or a
+    jr nz, .waitWelcome
+    call GetMessageType
+    cp MSG_WELCOME
+    jr nz, .waitWelcome
+    call ParseWelcome
+
+.waitStart:
+    call NetRecv
+    or a
+    jr nz, .waitStart
+    call RubpValidate
+    or a
+    jr nz, .waitStart
+    call GetMessageType
+    cp MSG_GAME_START
+    jr z, .gotStart
+    cp MSG_HAND_SYNC
+    jr nz, .waitStart
+.gotStart:
+    call ParseHandReplace
+
+.waitState:
+    call NetRecv
+    or a
+    jr nz, .waitState
+    call RubpValidate
+    or a
+    jr nz, .waitState
+    call GetMessageType
+    cp MSG_GAME_STATE
+    jr nz, .waitState
+    call ParseGameState
+    call RenderGame
     ld a, STATE_GAME
     ld [wGameState], a
     ret
@@ -328,8 +372,35 @@ ProcessGame:
 
     call GetMessageType
     cp MSG_GAME_STATE
-    jr nz, .noData
-    call ProcessGameState
+    jr z, .gameState
+    cp MSG_CARD_DRAWN
+    jr z, .cardDrawn
+    cp MSG_HAND_SYNC
+    jr z, .handSync
+    cp MSG_TURN_START
+    jr z, .turnStart
+    cp MSG_PLAYER_WON
+    jr z, .playerWon
+    jr .noData
+
+.gameState:
+    call ParseGameState
+    call RenderGame
+    jr .noData
+.cardDrawn:
+    call ParseCardDrawn
+    call RenderGame
+    jr .noData
+.handSync:
+    call ParseHandReplace
+    call RenderGame
+    jr .noData
+.turnStart:
+    ld a, [wNetBufferRx + PAYLOAD_START]
+    ld [wCurrentTurn], a
+    call RenderGame
+    jr .noData
+.playerWon:
     call RenderGame
 
 .noData:
@@ -366,8 +437,16 @@ FontData:
     DB $00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00
 ; !
     DB $18,$18,$18,$18,$18,$18,$18,$18,$00,$00,$18,$18,$00,$00,$00,$00
-; " to /
-    DS 14*16, 0
+; " to )
+    DS 8*16, 0
+; * (selected card marker)
+    DB $00,$00,$24,$24,$18,$18,$7E,$7E,$18,$18,$24,$24,$00,$00,$00,$00
+; + to ,
+    DS 2*16, 0
+; -
+    DB $00,$00,$00,$00,$00,$00,$7E,$7E,$00,$00,$00,$00,$00,$00,$00,$00
+; . to /
+    DS 2*16, 0
 ; 0
     DB $7C,$7C,$C6,$C6,$CE,$CE,$D6,$D6,$E6,$E6,$C6,$C6,$7C,$7C,$00,$00
 ; 1
@@ -388,8 +467,10 @@ FontData:
     DB $7C,$7C,$C6,$C6,$C6,$C6,$7C,$7C,$C6,$C6,$C6,$C6,$7C,$7C,$00,$00
 ; 9
     DB $7C,$7C,$C6,$C6,$C6,$C6,$7E,$7E,$06,$06,$0C,$0C,$78,$78,$00,$00
-; : to @
-    DS 7*16, 0
+; :
+    DB $00,$00,$18,$18,$18,$18,$00,$00,$00,$00,$18,$18,$18,$18,$00,$00
+; ; to @
+    DS 6*16, 0
 ; A
     DB $38,$38,$6C,$6C,$C6,$C6,$C6,$C6,$FE,$FE,$C6,$C6,$C6,$C6,$00,$00
 ; B
@@ -442,8 +523,10 @@ FontData:
     DB $66,$66,$66,$66,$66,$66,$3C,$3C,$18,$18,$18,$18,$18,$18,$00,$00
 ; Z
     DB $FE,$FE,$0C,$0C,$18,$18,$30,$30,$60,$60,$C0,$C0,$FE,$FE,$00,$00
-; [ to remaining chars - padding
-    DS 37*16, 0
+; [ (cursor marker)
+    DB $3C,$3C,$30,$30,$30,$30,$30,$30,$30,$30,$30,$30,$3C,$3C,$00,$00
+; backslash to remaining chars - padding
+    DS 36*16, 0
 FontDataEnd:
 
 ; =============================================================================
@@ -457,7 +540,9 @@ wJoypadOld:     DS 1
 wJoypadNew:     DS 1
 wCursorX:       DS 1
 wCursorY:       DS 1
-wMsgSequence:   DS 1
+wMsgSequence:   DS 2
+wPlayerId:      DS 2
+wGameId:        DS 2
 
 ; RUBP buffers
 wNetBufferTx:   DS 64
@@ -471,5 +556,9 @@ wCurrentSuit:   DS 1
 wDrawCount:     DS 1
 wHandCount:     DS 1
 wHandCursor:    DS 1
-wHandCards:     DS 20
-wHandSelected:  DS 20
+wNominatedSuit: DS 1
+wSelectedCount: DS 1
+wStateHashValid: DS 1
+wStateHash:      DS 8
+wHandCards:     DS 32
+wHandSelected:  DS 32

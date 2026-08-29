@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y build-essential bison flex pkg-config libpng-dev
+
+      - name: Cache tool builds
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/rachel-tools
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/target
+          key: vintage-tools-${{ runner.os }}-rgbds-1.0.3-asm198x-3b73d36aeffd4f531ff5eb467dd368118ff8dcc9
+
+      - name: Build RGBDS 1.0.3
+        run: |
+          if [ ! -x "$HOME/.cache/rachel-tools/rgbds/bin/rgbasm" ]; then
+            git clone --depth 1 --branch v1.0.3 https://github.com/gbdev/rgbds.git /tmp/rgbds
+            make -C /tmp/rgbds -j2
+            make -C /tmp/rgbds install PREFIX="$HOME/.cache/rachel-tools/rgbds"
+          fi
+          echo "$HOME/.cache/rachel-tools/rgbds/bin" >> "$GITHUB_PATH"
+
+      - name: Build Asm198x 0.0.51
+        run: |
+          if [ ! -x "$HOME/.cache/rachel-tools/asm198x" ]; then
+            git clone https://github.com/asm198x/asm198x.git /tmp/asm198x
+            git -C /tmp/asm198x checkout 3b73d36aeffd4f531ff5eb467dd368118ff8dcc9
+            CARGO_TARGET_DIR="$HOME/.cargo/target" cargo build --locked --release --manifest-path /tmp/asm198x/Cargo.toml -p asm198x
+            cp "$HOME/.cargo/target/release/asm198x" "$HOME/.cache/rachel-tools/asm198x"
+          fi
+
+      - name: Build and verify
+        run: make check ASM198X="$HOME/.cache/rachel-tools/asm198x"
+
+      - name: Upload ROM
+        uses: actions/upload-artifact@v4
+        with:
+          name: rachel-game-boy-rom
+          path: build/rachel.gb

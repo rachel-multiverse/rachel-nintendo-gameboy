@@ -70,7 +70,12 @@ SerialWriteByte:
 ; Returns: A = byte, carry set on timeout
 ; =============================================================================
 SerialReadByte:
-    ; Wait for incoming data (with timeout)
+    ; The Game Boy is the clock master. Clock a dummy $FF byte so the bridge
+    ; can return one queued response byte; merely reading rSB returns stale data.
+    ld a, $FF
+    ld [rSB], a
+    ld a, %10000001
+    ld [rSC], a
     ld bc, 10000
 .waitData:
     ld a, [rSC]
@@ -96,11 +101,11 @@ WaitResponse:
 .waitLoop:
     call SerialReadByte
     jr c, .nextTry
-    cp "O"
+    cp $4F
     jr nz, .nextTry
     call SerialReadByte
     jr c, .nextTry
-    cp "K"
+    cp $4B
     jr nz, .nextTry
     xor a
     ret
@@ -118,6 +123,13 @@ NetSend:
     ld hl, AtCipsend
     call SendAtString
 
+    ; ESP-AT does not accept payload bytes until the send prompt arrives.
+.waitPrompt:
+    call SerialReadByte
+    jr c, .waitPrompt
+    cp $3E
+    jr nz, .waitPrompt
+
     ; Send buffer
     ld hl, wNetBufferTx
     ld b, 64
@@ -133,24 +145,41 @@ NetSend:
 ; Returns: A = 0 on success, 1 on partial, 2 on no data
 ; =============================================================================
 NetRecv:
+    ; Strip +IPD/status text by synchronising on the RUBP magic.
+.findR:
     ld hl, wNetBufferRx
-    ld b, 64
-    ld c, 0                 ; Bytes received
+    call SerialReadByte
+    jr c, .noData
+    cp $52
+    jr nz, .findR
+    ld [hl+], a
+    call SerialReadByte
+    jr c, .noData
+    cp $41
+    jr nz, .findR
+    ld [hl+], a
+    call SerialReadByte
+    jr c, .noData
+    cp $43
+    jr nz, .findR
+    ld [hl+], a
+    call SerialReadByte
+    jr c, .noData
+    cp $48
+    jr nz, .findR
+    ld [hl+], a
 
+    ld b, 60
 .recvLoop:
     call SerialReadByte
-    jr c, .timeout
+    jr c, .partial
     ld [hl+], a
-    inc c
     dec b
     jr nz, .recvLoop
     xor a                   ; Success
     ret
 
-.timeout:
-    ld a, c
-    or a
-    jr z, .noData
+.partial:
     ld a, 1                 ; Partial
     ret
 .noData:
@@ -169,9 +198,9 @@ NetClose:
 ; Data
 ; =============================================================================
 AtCipstart:
-    DB "AT+CIPSTART=\"TCP\",\"", 0
+    DB "AT+CIPSTART=", $22, "TCP", $22, ",", $22, 0
 AtPort:
-    DB "\",8765", 13, 0
+    DB $22, ",8765", 13, 0
 AtCipsend:
     DB "AT+CIPSEND=64", 13, 0
 AtCipclose:

@@ -13,7 +13,8 @@ A Rachel card game client for the Nintendo Game Boy.
 
 ## Building
 
-Requires RGBDS assembler suite:
+Release ROMs use RGBDS 1.0.3. Asm198x 0.0.51 is also run as an independent
+source-compatibility check (see [asm198x#422](https://github.com/asm198x/asm198x/issues/422)).
 
 ```bash
 # Install RGBDS (macOS)
@@ -21,6 +22,9 @@ brew install rgbds
 
 # Build
 make
+
+# Build, verify the ROM/protocol contract, and check Asm198x compatibility
+make check ASM198X=/path/to/asm198x
 ```
 
 Output: `build/rachel.gb` (Game Boy ROM)
@@ -28,6 +32,7 @@ Output: `build/rachel.gb` (Game Boy ROM)
 ## Controls
 
 - **D-Pad Left/Right**: Move cursor
+- **D-Pad Up/Down**: Choose the suit nominated by an ace
 - **A**: Toggle card selection
 - **B**: Play selected cards
 - **Select**: Draw card
@@ -37,7 +42,8 @@ Output: `build/rachel.gb` (Game Boy ROM)
 
 The Game Boy link port can be adapted for serial WiFi:
 - Link cable connected to an ESP8266 adapter
-- Software bit-banging at ~8kHz
+- The Game Boy supplies the link clock at roughly 8 kHz
+- The bridge must queue ESP-AT response bytes while the Game Boy clocks them
 
 ## Architecture Notes
 
@@ -77,10 +83,9 @@ $FF80-$FFFE: High RAM (127 bytes)
 Uses RUBP (Rachel Unified Binary Protocol):
 - 64-byte fixed-size messages
 - "RACH" magic header
-- Platform ID: 0x0011 (Game Boy)
+- RachelSpec v1, platform ID 0x0011 (Game Boy)
+- Public `GAME_STATE`; private hands arrive through `GAME_START`,
+  `CARD_DRAWN`, and `HAND_SYNC`
+- Up to 32 cards can be held, selected, and played
 
 Full specification: [rachel-multiverse/protocol](https://github.com/rachel-multiverse/protocol) — also rendered at <https://rachel.stevehill.xyz/protocol>.
-
-## License
-
-MIT License - See LICENSE file
