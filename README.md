@@ -45,6 +45,10 @@ The Game Boy link port can be adapted for serial WiFi:
 - The Game Boy supplies the link clock at roughly 8 kHz
 - The bridge must queue ESP-AT response bytes while the Game Boy clocks them
 
+This is a buildable bespoke bridge, not a direct ESP cable or known retail
+adapter. Electrical/firmware requirements and validation status are in
+[HARDWARE.md](HARDWARE.md).
+
 ## Architecture Notes
 
 The Sharp LR35902 is NOT a true Z80:
