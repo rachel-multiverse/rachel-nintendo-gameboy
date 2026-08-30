@@ -200,7 +200,7 @@ NetClose:
 AtCipstart:
     DB "AT+CIPSTART=", $22, "TCP", $22, ",", $22, 0
 AtPort:
-    DB $22, ",8765", 13, 0
+    DB $22, ",6502", 13, 0
 AtCipsend:
     DB "AT+CIPSEND=64", 13, 0
 AtCipclose:
