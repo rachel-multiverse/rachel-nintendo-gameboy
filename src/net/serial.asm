@@ -76,6 +76,8 @@ SerialReadByte:
     ld [rSB], a
     ld a, %10000001
     ld [rSC], a
+    ; WaitResponse and NetRecv keep their remaining byte counts in B.
+    push bc
     ld bc, 10000
 .waitData:
     ld a, [rSC]
@@ -86,10 +88,12 @@ SerialReadByte:
     or c
     jr nz, .waitData
     scf                     ; Timeout
-    ret
+    jr .done
 .gotData:
     ld a, [rSB]
     or a                    ; Clear carry
+.done:
+    pop bc                  ; Preserve A and the carry result on both paths
     ret
 
 ; =============================================================================
