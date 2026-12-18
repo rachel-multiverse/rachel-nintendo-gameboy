@@ -7,6 +7,23 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
+# SerialReadByte borrows BC for its timeout. WaitResponse and NetRecv both
+# keep their loop counts in B, so success and timeout must both restore BC.
+serial = (ROOT / "src/net/serial.asm").read_text()
+reader = serial.split("SerialReadByte:", 1)[1].split("WaitResponse:", 1)[0]
+ops = [line.partition(";")[0].strip() for line in reader.splitlines()]
+ops = [op for op in ops if op]
+timeout_load = next(i for i, op in enumerate(ops) if op.startswith("ld bc,"))
+assert "push bc" in ops[:timeout_load], (
+    "SerialReadByte overwrites the caller's byte count"
+)
+assert ops.count("ret") == 1 and ops[-2:] == ["pop bc", "ret"], (
+    "SerialReadByte must restore BC on every return"
+)
+assert ops[ops.index("scf") + 1] == "jr " + ops[-3].rstrip(":"), (
+    "timeout must keep carry set and use the common return"
+)
+
 rom = Path(sys.argv[1]).read_bytes()
 
 assert len(rom) == 32 * 1024, f"expected a 32 KiB ROM, got {len(rom)} bytes"
